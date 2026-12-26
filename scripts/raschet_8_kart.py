@@ -20,6 +20,8 @@ PRL_PER_TH_DAY = 0.0088
 PRL_USD = 1.45
 POOL_FEE = 0.03
 LIUM_FEE = 0.05
+# Аккаунт по почте не имеет своего hotkey: всё от Lium приходит в USDT за вычетом конвертации.
+USDT_FEE = 0.05
 MIN_CARDS_FOR_RENT = 10
 OUT = Path(__file__).resolve().parent.parent / "docs" / "Расчеты"
 
@@ -187,6 +189,7 @@ def calculate(data, card, th, watt, vram, ref):
 
 def best_pause(lium, pearl):
     """Что приносит больше, пока нет аренды: задача Lium или свой Pearl (за 1 карту)."""
+    lium = None if lium is None else lium * (1 - USDT_FEE)
     if lium is not None and lium >= (pearl or 0):
         return lium, "задача Lium"
     if pearl is not None:
@@ -202,13 +205,13 @@ def scenarios(r):
 
     def rented(tier, idle):
         price, share = r["rent"][tier]
-        return share * price * 24 * (1 - LIUM_FEE) + (1 - share) * idle
+        return share * price * 24 * (1 - LIUM_FEE) * (1 - USDT_FEE) + (1 - share) * idle
 
     if r["rent"]:
         idle, what = best_pause(r["idle"], r["pearl"])
         add("secure_rent", f"Secure, аренды в среднем по Lium, в паузах {what}", rented("secure", idle))
     if r["idle"] is not None:
-        add("secure_idle", "Secure, аренд нет, за простой платят по ставке Lium", r["idle"])
+        add("secure_idle", "Secure, аренд нет, за простой платят по ставке Lium", r["idle"] * (1 - USDT_FEE))
     if r["rent"]:
         idle, what = best_pause(r["spot_idle"], r["pearl"])
         pause = "за паузы ничего не платят" if what == "ничего" else f"в паузах {what}"
@@ -216,7 +219,7 @@ def scenarios(r):
     if r["pearl"] is not None:
         add("pearl", "Аренд нет, только свой Pearl", r["pearl"])
     if r["actual"] is not None:
-        add("actual", "Secure, аренд нет, за простой платят как по факту за 30 дней", r["actual"])
+        add("actual", "Secure, аренд нет, за простой платят как по факту за 30 дней", r["actual"] * (1 - USDT_FEE))
     add("nothing", "Аренд нет и за простой не платят", 0)
     return rows
 
@@ -251,6 +254,10 @@ def card_file(data, r):
         out += ["", f"Строк с арендой нет: {why}."]
 
     out += ["", "## Из чего посчитано", ""]
+    out.append(
+        "- **Выплата в USDT:** из всего, что платит Lium (простой и аренда), в таблице уже вычтено 5% за конвертацию. "
+        "Ставки ниже указаны до вычета. Свой Pearl идёт на ваш кошелёк Pearl, эта комиссия на него не действует."
+    )
     if r["idle"] is None:
         out.append("- **Простой на Secure:** ставки для этой модели в открытых данных Lium нет.")
     else:
@@ -331,7 +338,7 @@ def card_file(data, r):
         "## Оговорки",
         "",
         "- Это расчёт по открытым данным, на настоящем риге он не проверялся.",
-        "- Оплата за простой идёт в alpha, её стоимость в долларах меняется вместе с курсом.",
+        "- Оплата за простой начисляется в alpha и переводится в USDT, поэтому в долларах зависит от курса alpha.",
     ]
     if r["actual"] is None and r["idle"] is not None:
         out.append("- Данных о том, сколько за простой этой модели платят на деле, Lium не публикует.")
@@ -344,7 +351,8 @@ def index_file(data, results):
     out = [
         f"# Расчёты для рига из {GPUS} карт",
         "",
-        f"Ставки Lium на {data['date']}, электричество ${num(KWH)} за кВт·ч, VPS ${VPS_MONTH} в месяц.",
+        f"Ставки Lium на {data['date']}, электричество ${num(KWH)} за кВт·ч, VPS ${VPS_MONTH} в месяц. "
+        "Выплата в USDT, из доходов от Lium вычтено 5% за конвертацию.",
         "",
         f"В таблице то, что **остаётся за сутки в $ за весь риг из {GPUS} карт** после света и VPS. "
         "Подробности в файле каждой модели.",
