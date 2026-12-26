@@ -8,6 +8,9 @@ MIN_RELIABILITY = 0.97
 MIN_DOWN_MBPS, MIN_UP_MBPS = 100, 10
 PAYOUT_FEE = 0.95          # конвертация выплат в USDT
 PASSES = 6                 # Vast отдает разный набор на одинаковый запрос
+SPOT_PASSES = 2
+SPOT_ROWS = 8
+SPOT_BID_MARGIN = 0.2      # надбавка к минимальной ставке interruptible, чтобы реже перебивали
 HEADERS = {"User-Agent": "Mozilla/5.0 SN51-Scanner/11.0", "Accept": "*/*"}
 VAST_MODELS = [
     "RTX 3090", "RTX 4090", "RTX 5090", "RTX A6000", "RTX 6000Ada", "RTX PRO 6000 WS",
@@ -27,7 +30,7 @@ def key(name):
         "H100SXM": "H10080GBHBM3", "H100": "H10080GBHBM3", "B300": "B300SXM6AC",
         "A100SXM4": "A100SXM480GB", "A100": "A100SXM480GB", "H200SXM": "H200",
         "RTXPRO6000MAXQ": "RTXPRO6000BLACKWELLMAXQWORKSTATIONEDITION",
-        "RTXPRO6000BLACKWELL": "RTXPRO6000BLACKWELLSERVEREDITION", "A10080G": "A100SXM480GB", "A100PCIE": "A10080GBPCIE",
+        "RTXPRO6000BLACKWELL": "RTXPRO6000BLACKWELLSERVEREDITION", "A10080G": "A100SXM480GB", "A10080GB": "A100SXM480GB", "A100PCIE": "A10080GBPCIE",
         "RTX4070STI": "RTX4070TISUPER", "RTX4080S": "RTX4080SUPER",
         "RTXPRO4500": "RTXPRO4500BLACKWELL", "RTXPRO5000": "RTXPRO5000BLACKWELL",
     }
@@ -37,6 +40,36 @@ def key(name):
 def expected(rate, c):
     """Выплата Secure-ноде за час одной карты: аренда, простой, надбавка, комиссия вывода."""
     return (rate * 0.95 * c["util"] + c["idle"] * (1 - c["util"]) + c["extra"] * c["util"]) * PAYOUT_FEE
+
+
+def fetch_spot_idle():
+    """Оплата простоя на тарифе Spot, $/ч за карту: {(модель, 1 или 8 карт): ставка}."""
+    r = requests.get("https://lium.io/api/machines/spot-idle-rates", headers=HEADERS, timeout=30)
+    r.raise_for_status()
+    return {(key(x["gpu_model"]), x["gpu_count"]): x["spot_usd_per_gpu_hour"] for x in r.json()}
+
+
+def spot_idle_rate(rates, model, n):
+    k = key(model)
+    if k.startswith("RTXPRO6000BLACKWELL"):
+        k = key("RTX PRO 6000")  # на Lium это один класс для Server, Workstation и Max-Q
+    # 2-7 карт получают ставку одной карты и только с GPU splitting
+    return rates.get((k, 8 if n == 8 else 1), 0)
+
+
+def spot_expected(c, idle):
+    """Выплата Spot-ноде за час одной карты. Надбавки за аренду на Spot нет,
+    простой оплачивается только пока на ноде идет Lium Default Job."""
+    util = c["spot_util"] or 0
+    return (c["spot_rate"] * 0.95 * util + idle * (1 - util)) * PAYOUT_FEE
+
+
+def spot_breakeven(cost, c, idle):
+    """Доля времени в аренде, при которой Spot-нода окупает карту."""
+    rented, free = c["spot_rate"] * 0.95 * PAYOUT_FEE, idle * PAYOUT_FEE
+    if cost <= free:
+        return 0
+    return (cost - free) / (rented - free) if rented > free else float("inf")
 
 
 def fetch_current_rates():
@@ -71,6 +104,7 @@ def fetch_lium():
         if not c.get("total_usd_per_gpu_month"):
             continue
         secure = (c.get("tiers") or {}).get("secure") or {}
+        spot = (c.get("tiers") or {}).get("spot") or {}
         for m in [c["gpu_model"]] + (c.get("gpu_models") or []):
             row = {
                 "rate30": secure.get("rental_price_usd_per_gpu_hour") or c.get("rental_price_usd_per_gpu_hour") or 0,
@@ -78,6 +112,8 @@ def fetch_lium():
                 "extra": c.get("secure_bonus_usd_per_rented_gpu_hour") or c.get("rented_extra_usd_per_rented_gpu_hour") or 0,
                 "idle": c.get("idle_pay_usd_per_idle_gpu_hour") or 0,
                 "now": current.get(key(m), (None, 0))[0],
+                "spot_rate": spot.get("rental_price_usd_per_gpu_hour") or 0,
+                "spot_util": spot.get("utilisation"),
             }
             row["rent"] = min(row["rate30"], row["now"] or row["rate30"])
             row["net"] = expected(row["rent"], row)
@@ -85,9 +121,9 @@ def fetch_lium():
     return rates
 
 
-def vast_query(model, verified_any):
+def vast_query(model, verified_any, kind="on-demand"):
     q = {"rentable": {"eq": True}, "rented": {"eq": False}, "vms_enabled": {"eq": True}, "static_ip": {"eq": True},
-         "gpu_name": {"eq": model}, "type": "on-demand", "limit": 1000, "allocated_storage": DISK_GB}
+         "gpu_name": {"eq": model}, "type": kind, "limit": 1000, "allocated_storage": DISK_GB}
     if verified_any:
         q["verified"] = {}
     for attempt in range(4):
@@ -100,14 +136,14 @@ def vast_query(model, verified_any):
     raise RuntimeError("rate limit")
 
 
-def fetch_vast():
+def fetch_vast(kind="on-demand", passes=PASSES):
     best = {}
     failed = 0
-    for _ in range(PASSES):
+    for _ in range(passes):
         for model in VAST_MODELS:
             for verified_any in (False, True):
                 try:
-                    found = vast_query(model, verified_any)
+                    found = vast_query(model, verified_any, kind)
                 except Exception:
                     failed += 1
                     continue
@@ -130,8 +166,14 @@ def fetch_vast():
             continue
         extra_disk_hr = max(0, 1.5 * vram_gb - DISK_GB) * o.get("storage_cost", 0.2) / 730
         note = f"m={o['machine_id']} {o.get('geolocation')} {o.get('verification')} rel={o['reliability2']:.3f} net={o['inet_down']:.0f}/{o['inet_up']:.0f}"
-        offers.append(("Vast VM", gpu, n, o["dph_total"] + extra_disk_hr, note))
-    print(f"[+] Vast: {len(best)} конфигураций, прошли фильтры {len(offers)}, неудачных запросов {failed}")
+        price_hr = o["dph_total"] + extra_disk_hr
+        if kind == "bid":
+            # при ставке dph_base равен минимальной; диск оплачивается сверху и на паузе
+            offers.append(("Vast spot", gpu, n, price_hr, note, o["dph_base"]))
+        else:
+            offers.append(("Vast VM", gpu, n, price_hr, note))
+    label = "Vast spot" if kind == "bid" else "Vast"
+    print(f"[+] {label}: {len(best)} конфигураций, прошли фильтры {len(offers)}, неудачных запросов {failed}")
     return offers
 
 
@@ -145,6 +187,22 @@ def fetch_shadeform():
         if n and any(a.get("available") for a in it.get("availability", [])):
             offers.append((it.get("cloud", "?"), c.get("gpu_type", ""), n, it["hourly_price"] / 100, "облако из Shadeform"))
     print(f"[+] Shadeform (Verda и другие): {len(offers)}")
+    return offers
+
+
+def fetch_vast_spot():
+    return fetch_vast("bid", SPOT_PASSES)
+
+
+def fetch_verda_spot():
+    r = requests.get("https://api.verda.com/v1/instance-types", headers=HEADERS, timeout=30)
+    r.raise_for_status()
+    offers = []
+    for it in r.json():
+        if (it.get("gpu") or {}).get("number_of_gpus") == 1 and it.get("spot_price"):
+            note = f"{it['instance_type']}, наличие не проверяется; перепродажа запрещена условиями Verda"
+            offers.append(("Verda spot", it["model"], 1, float(it["spot_price"]), note, 0))
+    print(f"[+] Verda spot: {len(offers)} цен")
     return offers
 
 
@@ -194,6 +252,55 @@ def fetch_clore_bare_metal():
     return list(best.values())
 
 
+def run_spot(lium):
+    try:
+        idle_rates = fetch_spot_idle()
+    except Exception as e:
+        print(f"[!] fetch_spot_idle: {type(e).__name__}. Spot не посчитан")
+        return
+    offers = []
+    for fetch in (fetch_vast_spot, fetch_verda_spot):
+        try:
+            offers += fetch()
+        except Exception as e:
+            print(f"[!] {fetch.__name__}: {type(e).__name__}")
+    best = {}
+    for provider, gpu, n, price_hr, note, bid_hr in offers:
+        c = lium.get(key(gpu))
+        if not c:
+            continue
+        cost = price_hr / n
+        idle = spot_idle_rate(idle_rates, gpu, n)
+        if not c["spot_rate"] and not idle:
+            continue
+        day = (spot_expected(c, idle) - cost) * 24
+        slot = (provider, key(gpu))
+        if slot not in best or day > best[slot][0]:
+            best[slot] = (day, provider, gpu, n, cost, c, idle, bid_hr / n, note)
+    rows = sorted(best.values(), key=lambda r: -r[0])
+    plus = sum(r[0] > 0 for r in rows)
+    print(f"\nSpot-аренда и сдача на тарифе Lium Spot (штрафов за прерывание нет). "
+          f"Лучшее по каждой модели, плюсовых: {plus}")
+    print("Простой оплачивается, только пока на ноде идет Lium Default Job; у 2-7 карт еще нужен GPU splitting.")
+    print("Vast: пересдачу могут счесть нарушением условий; при пополнении картой майнинг запрещен.")
+    show_spot(rows[:max(SPOT_ROWS, plus)])
+
+
+def show_spot(rows):
+    for day, provider, gpu, n, cost, c, idle, bid, note in rows:
+        income = spot_expected(c, idle)
+        no_idle = (spot_expected(c, 0) - cost) * 24
+        need = spot_breakeven(cost, c, idle)
+        need = "неизвестно" if not c["spot_rate"] else f"{need * 100:.0f}%" if need <= 1 else ">100%"
+        util = (f"Spot в среднем {c['spot_util'] * 100:.0f}%" if c["spot_util"] is not None
+                else "загрузка Spot неизвестна, в доходе только простой")
+        margin = f"; при ставке +{SPOT_BID_MARGIN * 100:.0f}%: {day - bid * SPOT_BID_MARGIN * 24:+.2f}" if bid else ""
+        print(f"{provider:<10} {n}x {gpu:<16} аренда ${cost:.3f}/ч  доход ${income:.3f}/ч  "
+              f"итог {day:+.2f} $/сут на карту ({day * n:+.2f} $/сут за сервер)\n"
+              f"           $/сут на карту без оплаты простоя: {no_idle:+.2f}{margin}; "
+              f"ноль при аренде {need} ({util})\n           {note}")
+
+
 def run():
     lium = fetch_lium()
     offers = []
@@ -226,6 +333,8 @@ def run():
     print("\nClore Bare Metal, долгосрочно с предоплатой (лучшее по каждой модели и сроку 30/180/360 дн):")
     bm = [r for r in rows if r[1] == "Clore BM" and r[0] > 0 and any(f"срок {d} дн" in r[7] for d in (30, 180, 360))]
     show(bm) if bm else print("плюсовых нет")
+
+    run_spot(lium)
 
 
 def show(rows):
