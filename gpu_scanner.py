@@ -1,7 +1,7 @@
 import os, re, json, time, requests
 
-VAST_API_KEY = os.environ.get("VAST_API_KEY") or os.environ.get("GPU", "")
-CLORE_API_KEY = os.environ.get("CLORE_API_KEY", "")
+VAST_API_KEY = os.environ.get("VAST_API_KEY") or os.environ.get("GPU_VAST") or os.environ.get("GPU", "")
+CLORE_API_KEY = os.environ.get("CLORE_API_KEY") or os.environ.get("CLORE_API", "")
 DISK_GB = 150
 MIN_PORTS = 5              # 8080, 2200 и минимум 3 порта под аренду
 MIN_RELIABILITY = 0.97
