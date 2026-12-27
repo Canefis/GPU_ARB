@@ -1,6 +1,6 @@
 #!/bin/bash
 # Собирает из официального образа HiveOS образ, готовый под ноду Lium.
-# Запуск (Ubuntu 22.04 или новее, x86_64):  sudo ./build-image.sh [-k ключ.pub] [-o hive-lium.img.zst]
+# Запуск (Ubuntu 22.04 или новее, x86_64):  sudo ./build-image.sh [-k ключ.pub] [-o lium-rig.img.zst]
 # Готовый образ содержит ПО HiveOS: лицензия Hiveon запрещает его распространять.
 set -euo pipefail
 
@@ -11,7 +11,7 @@ DRIVER="580.178.04"
 DRIVER_URL="http://download.hiveos.farm/drivers/NVIDIA-Linux-x86_64-$DRIVER.run"
 IMG_SIZE="14G"
 
-key="" out="hive-lium.img.zst"
+key="" out="lium-rig.img.zst"
 while getopts "k:o:" opt; do
     case $opt in
         k) key=$OPTARG ;;

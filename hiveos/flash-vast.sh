@@ -1,11 +1,11 @@
 #!/bin/bash
 # Заменяет систему на виртуальной машине Vast.ai образом HiveOS из build-image.sh.
-# Запуск на самой VM от root:  ./flash-vast.sh /root/hive-lium.img.zst --yes
+# Запуск на самой VM от root:  ./flash-vast.sh /root/lium-rig.img.zst --yes
 # Диск VM стирается целиком. SSH-ключи VM и порты Vast переносятся в новую систему.
 set -euo pipefail
 
 img=${1:-}
-[[ -r $img && ${2:-} == --yes ]] || { echo "usage: $0 hive-lium.img.zst --yes" >&2; exit 2; }
+[[ -r $img && ${2:-} == --yes ]] || { echo "usage: $0 lium-rig.img.zst --yes" >&2; exit 2; }
 [[ $EUID -eq 0 ]] || { echo "Нужен root" >&2; exit 1; }
 [[ -b /dev/vda && -d /sys/firmware/efi ]] || { echo "Ожидается VM с диском /dev/vda и загрузкой UEFI" >&2; exit 1; }
 if command -v docker >/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -qE '^pod_'; then

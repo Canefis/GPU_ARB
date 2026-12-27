@@ -192,14 +192,14 @@ cd ~/compute-subnet/neurons/executor && docker compose up -d --force-recreate
 sudo ./hiveos/build-image.sh -k ~/.ssh/id_ed25519.pub
 ```
 
-Нужны Ubuntu 22.04 или новее (x86_64) и около 25 ГБ свободного места в `/var/tmp`. Получится `hive-lium.img.zst` (около 2,6 ГБ, после распаковки 14 ГБ). Драйвер ставится с открытыми модулями ядра, поэтому образ годится для карт RTX 20xx и новее.
+Нужны Ubuntu 22.04 или новее (x86_64) и около 25 ГБ свободного места в `/var/tmp`. Получится `lium-rig.img.zst` (около 2,6 ГБ, после распаковки 14 ГБ). Драйвер ставится с открытыми модулями ядра, поэтому образ годится для карт RTX 20xx и новее.
 
-**На SSD рига:** запишите образ (`zstd -dc hive-lium.img.zst | sudo dd of=/dev/sdX bs=16M status=progress`, `/dev/sdX` замените на нужный диск), после загрузки выполните `disk-expand`.
+**На SSD рига:** запишите образ (`zstd -dc lium-rig.img.zst | sudo dd of=/dev/sdX bs=16M status=progress`, `/dev/sdX` замените на нужный диск), после загрузки выполните `disk-expand`.
 
 **На арендованной VM Vast.ai** (стирает её диск): скопируйте на VM образ и [`hiveos/flash-vast.sh`](../hiveos/flash-vast.sh), затем от root:
 
 ```bash
-./flash-vast.sh /root/hive-lium.img.zst --yes
+./flash-vast.sh /root/lium-rig.img.zst --yes
 ```
 
 Скрипт переносит SSH-ключи VM и сохраняет порты Vast в `/root/vast.env`. После загрузки выполните `disk-expand` и команду из [раздела 2.9](#29-нода-lium). На Vast к ней добавьте `--ip`, `--external-port`, `--ssh-port` и `--renting-port-range` из `/root/vast.env`.
