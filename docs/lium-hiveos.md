@@ -182,6 +182,30 @@ cd ~/compute-subnet/neurons/executor && docker compose up -d --force-recreate
 
 Чтобы вернуться к майнингу: **Pause New Rentals**, дождаться конца аренд, удалить ноду в портале, затем `systemctl unmask hivex`, вернуть полётный лист, разгон и выключить режим обслуживания.
 
+## Сборка готового образа
+
+Скрипт [`hiveos/build-image.sh`](../hiveos/build-image.sh) скачивает официальный образ HiveOS 0.6-230 и делает из него образ под ноду Lium: ядро 6.14, драйвер 580.178.04, Docker, выключенные `hivex` и веб-консоль, вход по SSH только по ключу.
+
+Сам готовый образ в репозиторий и на Docker Hub не выкладывается: [условия Hiveon](https://hiveon.com/os-terms/), пункт 4.3, запрещают копировать и изменять их ПО, а лицензия личная и без права передачи. Каждый собирает образ для себя.
+
+```bash
+sudo ./hiveos/build-image.sh -k ~/.ssh/id_ed25519.pub
+```
+
+Нужны Ubuntu 22.04 или новее (x86_64) и около 25 ГБ свободного места в `/var/tmp`. Получится `hive-lium.img.zst` (около 2,6 ГБ, после распаковки 14 ГБ). Драйвер ставится с открытыми модулями ядра, поэтому образ годится для карт RTX 20xx и новее.
+
+**На SSD рига:** запишите образ (`zstd -dc hive-lium.img.zst | sudo dd of=/dev/sdX bs=16M status=progress`, `/dev/sdX` замените на нужный диск), после загрузки выполните `disk-expand`.
+
+**На арендованной VM Vast.ai** (стирает её диск): скопируйте на VM образ и [`hiveos/flash-vast.sh`](../hiveos/flash-vast.sh), затем от root:
+
+```bash
+./flash-vast.sh /root/hive-lium.img.zst --yes
+```
+
+Скрипт переносит SSH-ключи VM и сохраняет порты Vast в `/root/vast.env`. После загрузки выполните `disk-expand` и команду из [раздела 2.9](#29-нода-lium). На Vast к ней добавьте `--ip`, `--external-port`, `--ssh-port` и `--renting-port-range` из `/root/vast.env`.
+
+Разделы 2.2–2.7 для такого образа выполнять не нужно, кроме `disk-expand`. Пароли `root` и `user` в нём случайные.
+
 ## Что проверено
 
 ### На арендованной RTX 5090
@@ -197,6 +221,10 @@ cd ~/compute-subnet/neurons/executor && docker compose up -d --force-recreate
 | `nvidia_docker_sysbox_setup.sh --check` | 15 PASS, 1 FIX: лимит диска на контейнер не настроен |
 
 Ядро 6.14 было поставлено в образ до загрузки: штатное ядро 6.12 собрано без `CONFIG_VIRTIO_PCI` и на такой виртуальной машине не видит ни диск, ни сеть. Аренды на этой ноде не проверялись.
+
+### Образ из `build-image.sh`
+
+27.12.2026 образ собран с нуля и загружен в локальной VM без видеокарты (UEFI, virtio): ядро 6.14.0-hiveos, модуль `nvidia` 580.178.04 собран через DKMS, Docker 29.10.2 с Compose работают, `hivex` и `hive-ttyd` выключены, вход по паролю закрыт. **На карте этот образ не запускался, `flash-vast.sh` целиком не выполнялся.**
 
 ### В эмуляторе
 
