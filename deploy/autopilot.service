@@ -1,0 +1,14 @@
+[Unit]
+Description=GPU_ARB autopilot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/GPU_ARB
+EnvironmentFile=/etc/gpu_arb.env
+ExecStart=/usr/bin/python3 /opt/GPU_ARB/autopilot.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

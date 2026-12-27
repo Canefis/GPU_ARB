@@ -95,10 +95,10 @@ def fetch_current_rates():
     return {m: (usd / k, k) for m, (usd, k) in sums.items()}
 
 
-def fetch_lium():
+def fetch_lium(with_current=True):
     r = requests.get("https://provider-api.lium.io/public/provider-economics", headers=HEADERS, timeout=30)
     r.raise_for_status()
-    current = fetch_current_rates()
+    current = fetch_current_rates() if with_current else {}
     rates = {}
     for c in r.json()["classes"]:
         if not c.get("total_usd_per_gpu_month"):
@@ -136,6 +136,23 @@ def vast_query(model, verified_any, kind="on-demand"):
     raise RuntimeError("rate limit")
 
 
+def vast_offer(o):
+    """(модель, число карт, цена $/ч с диском) или None, если машина не годится под ноду Lium."""
+    n = o["num_gpus"]
+    vram_gb = o["gpu_ram"] * n / 1024
+    gpu = o["gpu_name"]
+    if gpu == "A100 SXM4" and o["gpu_ram"] < 70000:
+        return None
+    if gpu == "RTX 4090" and o["gpu_ram"] > 40000:
+        gpu = "RTX 4090 48GB"
+    if (o.get("direct_port_count", 0) < MIN_PORTS or o.get("reliability2", 0) < MIN_RELIABILITY
+            or o.get("inet_down", 0) < MIN_DOWN_MBPS or o.get("inet_up", 0) < MIN_UP_MBPS
+            or o.get("cpu_ram", 0) / 1024 < 0.5 * vram_gb or o.get("disk_space", 0) < max(DISK_GB, 1.5 * vram_gb)):
+        return None
+    extra_disk_hr = max(0, 1.5 * vram_gb - DISK_GB) * o.get("storage_cost", 0.2) / 730
+    return gpu, n, o["dph_total"] + extra_disk_hr
+
+
 def fetch_vast(kind="on-demand", passes=PASSES):
     best = {}
     failed = 0
@@ -153,20 +170,11 @@ def fetch_vast(kind="on-demand", passes=PASSES):
                         best[slot] = o
     offers = []
     for o in best.values():
-        n = o["num_gpus"]
-        vram_gb = o["gpu_ram"] * n / 1024
-        gpu = o["gpu_name"]
-        if gpu == "A100 SXM4" and o["gpu_ram"] < 70000:
+        fit = vast_offer(o)
+        if not fit:
             continue
-        if gpu == "RTX 4090" and o["gpu_ram"] > 40000:
-            gpu = "RTX 4090 48GB"
-        if (o.get("direct_port_count", 0) < MIN_PORTS or o.get("reliability2", 0) < MIN_RELIABILITY
-                or o.get("inet_down", 0) < MIN_DOWN_MBPS or o.get("inet_up", 0) < MIN_UP_MBPS
-                or o.get("cpu_ram", 0) / 1024 < 0.5 * vram_gb or o.get("disk_space", 0) < max(DISK_GB, 1.5 * vram_gb)):
-            continue
-        extra_disk_hr = max(0, 1.5 * vram_gb - DISK_GB) * o.get("storage_cost", 0.2) / 730
+        gpu, n, price_hr = fit
         note = f"m={o['machine_id']} {o.get('geolocation')} {o.get('verification')} rel={o['reliability2']:.3f} net={o['inet_down']:.0f}/{o['inet_up']:.0f}"
-        price_hr = o["dph_total"] + extra_disk_hr
         if kind == "bid":
             # при ставке dph_base равен минимальной; диск оплачивается сверху и на паузе
             offers.append(("Vast spot", gpu, n, price_hr, note, o["dph_base"]))
