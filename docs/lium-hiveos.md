@@ -163,11 +163,13 @@ bash sysbox_setup.sh --check
 
 ### 2.10. GPU splitting (карт в риге от 2 до 7 или 9 и больше)
 
-Без splitting такой риг не получает оплату за простой ([подробнее](lium-grey-ip.md#7-gpu-splitting-сдача-карт-по-отдельности)). Команды те же, что на обычной Ubuntu, на риге без `sudo`:
+Без splitting такой риг не получает оплату за простой ([подробнее](lium-grey-ip.md#7-gpu-splitting-сдача-карт-по-отдельности)). **Для splitting на HiveOS нужен отдельный пустой диск.** На одном диске `setup` держит данные Docker в файле-образе, а Lium [не советует делать это на ядре 6.14](https://docs.lium.io/providers/nodes/docker-storage#single-disk-hosts): диск может зависнуть. Проверить, что сейчас под Docker, можно командой `df -hT /var/lib/docker`: `/dev/loop…` в первом столбце означает файл-образ.
+
+Команды на риге выполняются без `sudo`, `/dev/sdX` замените на отдельный диск:
 
 ```bash
-~/.local/bin/lium gpu-splitting check
-~/.local/bin/lium gpu-splitting setup
+~/.local/bin/lium gpu-splitting check --device /dev/sdX
+~/.local/bin/lium gpu-splitting setup --device /dev/sdX
 ~/.local/bin/lium gpu-splitting verify
 cd ~/compute-subnet/neurons/executor && docker compose up -d --force-recreate
 ```
