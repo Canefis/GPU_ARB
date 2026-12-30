@@ -161,11 +161,13 @@ bash sysbox_setup.sh --check
 
 Строк `FIX` быть не должно.
 
-### 2.10. GPU splitting (карт в риге от 2 до 7 или 9 и больше)
+### 2.10. Отдельный диск для Docker (XFS с pquota)
 
-Без splitting такой риг не получает оплату за простой ([подробнее](lium-grey-ip.md#7-gpu-splitting-сдача-карт-по-отдельности)). **Для splitting на HiveOS нужен отдельный пустой диск.** На одном диске `setup` держит данные Docker в файле-образе, а Lium [не советует делать это на ядре 6.14](https://docs.lium.io/providers/nodes/docker-storage#single-disk-hosts): диск может зависнуть. Проверить, что сейчас под Docker, можно командой `df -hT /var/lib/docker`: `/dev/loop…` в первом столбце означает файл-образ.
+Нужен каждому ригу до первой аренды. На ext4 Docker не ограничивает место арендатору, и тот может забить весь диск и положить риг. Проверки Lium пишут `STORAGE_LIMIT_MISSING`: сейчас это предупреждение, оценку оно не снижает. Без лимита недоступен и GPU splitting, а [без splitting](lium-grey-ip.md#7-gpu-splitting-сдача-карт-по-отдельности) риг с 2–7 или 9+ картами не получает оплату за простой.
 
-Команды на риге выполняются без `sudo`, `/dev/sdX` замените на отдельный диск:
+**Поставьте второй, пустой диск.** На одном диске `setup` держит данные Docker в файле-образе, а Lium [не советует делать это на ядре 6.14](https://docs.lium.io/providers/nodes/docker-storage#single-disk-hosts): диск может зависнуть. `df -hT /var/lib/docker` с `/dev/loop…` в первом столбце означает файл-образ.
+
+Команды на риге выполняются без `sudo`, `/dev/sdX` замените на этот диск (он будет отформатирован):
 
 ```bash
 ~/.local/bin/lium gpu-splitting check --device /dev/sdX
