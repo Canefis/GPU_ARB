@@ -207,7 +207,7 @@ sudo ./hiveos/build-image.sh -k ~/.ssh/id_ed25519.pub
 ./flash-vast.sh /root/lium-rig.img.zst --yes
 ```
 
-Скрипт переносит SSH-ключи VM и сохраняет порты Vast в `/root/vast.env`. После загрузки выполните `disk-expand` и команду из [раздела 2.9](#29-нода-lium). На Vast к ней добавьте `--ip`, `--external-port`, `--ssh-port` и `--renting-port-range` из `/root/vast.env`.
+Скрипт переносит SSH-ключи VM и сохраняет порты Vast в `/root/vast.env`. После загрузки выполните `disk-expand` и команду из [раздела 2.9](#29-нода-lium). Порты для этой команды берите из [скилла аренды](../.cursor/skills/rent-lium-node/SKILL.md): `--external-port` — публичный порт, `--ssh-port` — порт VM, а при разных номерах нужен `--renting-port-mappings`, не `--renting-port-range`.
 
 Разделы 2.2–2.7 для такого образа выполнять не нужно, кроме `disk-expand`. Пароли `root` и `user` в нём случайные.
 
