@@ -52,6 +52,49 @@ description: Rent a Vast.ai or OctaSpace GPU VM and install it as a Lium provide
 
 При создании запросить порты `8080`, `2200` и `40000`–`40007`. На VM карта лежит в `OCTA_PORT_<порт VM>=<публичный порт>`. Octa обычно ведёт публичный порт на 8080, 2200 и 40000 внутри VM, поэтому после `lium mine` почти всегда нужна переопубликация executor на порт VM.
 
+До `lium mine` проверить исходящий HTTPS из Docker, не только с самой VM. На Octa RTX 4090 `curl` с хоста открывал Hugging Face и PyPI, а контейнер на bridge и sysbox обрывался по таймауту. VerifyX тогда падает на range probe или download, хотя порты executor уже отвечают снаружи.
+
+Проверка:
+
+```bash
+curl -4 -sS -m 12 -o /dev/null -w '%{http_code}\n' https://1.1.1.1
+docker run --rm --network bridge curlimages/curl:8.11.1 -4 -sS -m 12 -o /dev/null -w '%{http_code}\n' https://1.1.1.1
+```
+
+Если sysbox уже стоит, ту же команду повторить с `--runtime=sysbox-runc`.
+
+Если хост отвечает, а контейнер нет, снять `tcpdump` на внешнем интерфейсе. На этой Octa после Client Hello приходил пакет с пустыми TCP-флагами, TTL 255 и верной контрольной суммой. Сокет хоста его пропускал, а соединение из Docker VM сбрасывала через RST. Отключение GRO это не чинило.
+
+Рабочее правило — отбросить такие пакеты до conntrack:
+
+```bash
+iptables -t raw -C PREROUTING -p tcp --tcp-flags ALL NONE -j DROP 2>/dev/null || \
+  iptables -t raw -I PREROUTING -p tcp --tcp-flags ALL NONE -j DROP
+```
+
+Правило сохранить сервисом, который поднимается до Docker, иначе после перезагрузки VerifyX снова упадёт:
+
+```bash
+cat > /etc/systemd/system/drop-null-tcp.service << 'EOF'
+[Unit]
+Description=Drop TCP packets with no flags
+After=network-pre.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '/usr/sbin/iptables -t raw -C PREROUTING -p tcp --tcp-flags ALL NONE -j DROP 2>/dev/null || /usr/sbin/iptables -t raw -I PREROUTING -p tcp --tcp-flags ALL NONE -j DROP'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now drop-null-tcp.service
+```
+
+После правила контейнерный `curl` должен вернуть код ответа. `lium mine` запускать только после этой проверки. Публичный IP Octa не сканировать: на одном адресе могут висеть несколько арендованных VM.
+
 ## Установка Lium
 
 Токен: `POST https://provider-api.lium.io/executors/register-token?tier=secure` или `tier=spot`. Токен лежит в `data.token`, живёт около часа. Сохранить в файл `600`, на VM не печатать, после запуска удалить.
@@ -63,7 +106,7 @@ lium mine --auto --register "$TOKEN" --price <цена> \
   --renting-port-mappings '[[порт VM,публичный],...]'
 ```
 
-Цену и тариф брать из просьбы пользователя. Установка идёт в фоне, лог перед показом очищать от токена.
+Цену и тариф брать из просьбы пользователя. Установка идёт в фоне, лог перед показом очищать от токена. Если VerifyX пишет `Range probe failed` или `Download request failed`, сначала повторить проверку HTTPS из Docker выше, а не пересоздавать VM.
 
 После установки проверить через API `GET https://provider-api.lium.io/executors?all=true`: нода есть, тариф и цена те, `listing_state` = `listed`, статус `AVAILABLE`. `executor_ip_port` должен совпасть с публичным портом executor.
 
